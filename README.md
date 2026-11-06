@@ -115,7 +115,7 @@ Full schema and the reasoning behind every constraint/index are in
 ## Project structure
 
 ```
-proj1/
+webhook-delivery-service/
 ├── docker-compose.yml        # api, worker, scheduler, chaos-receiver, postgres, redis
 ├── Dockerfile                # multi-stage: dev (tsx watch) and prod (compiled)
 ├── migrations/               # node-pg-migrate SQL migrations
