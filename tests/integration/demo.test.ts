@@ -7,6 +7,7 @@ import request from 'supertest';
 import type { Worker } from 'bullmq';
 import { env } from '../../src/config/env';
 import { createApp } from '../../src/app';
+import { generateApiKey, hashApiKey } from '../../src/lib/crypto';
 import { pool } from '../../src/lib/db';
 import { demoReceiverUrl } from '../../src/lib/demo';
 import { enqueueDelivery } from '../../src/lib/queue';
@@ -39,6 +40,8 @@ beforeEach(async () => {
   env.PUBLIC_BASE_URL = base;
   await truncateAll();
   worker = startTestWorker();
+  // Closing a worker that is still connecting makes ioredis reject unhandled.
+  await worker.waitUntilReady();
 });
 afterEach(async () => {
   await worker.close();
@@ -265,6 +268,7 @@ describe('demo limits', () => {
 
   it.each([
     ['session creation', 'post', '/demo/sessions', 10],
+    ['endpoint creation', 'post', '/endpoints', 10],
     ['publishing', 'post', '/events', 60],
     ['replay', 'post', '/deliveries/00000000-0000-0000-0000-000000000000/replay', 30],
     ['mode changes', 'put', `/demo/sessions/${'0'.repeat(64)}/mode`, 30],
@@ -304,6 +308,51 @@ describe('demo limits', () => {
     );
     expect(statuses.filter((c) => c === 202)).toHaveLength(5);
     expect(statuses.filter((c) => c === 429)).toHaveLength(7);
+  });
+});
+
+describe('demo endpoint cap', () => {
+  const createMany = (s: Session, n: number) =>
+    Promise.all(
+      Array.from({ length: n }, () =>
+        post('/endpoints', s, { url: demoReceiverUrl(s.token), event_types: ['demo.event'] })
+      )
+    );
+  const countEndpoints = async () =>
+    (await pool.query<{ c: number }>('SELECT count(*)::int AS c FROM endpoints')).rows[0].c;
+
+  it('allows 3 endpoints per session, even for concurrent requests', async () => {
+    const s = await createSession(); // comes with the first endpoint
+    const results = await createMany(s, 8);
+    expect(results.filter((r) => r.status === 201)).toHaveLength(2);
+    const rejected = results.filter((r) => r.status === 429);
+    expect(rejected).toHaveLength(6);
+    expect(rejected[0].body).toEqual({ error: 'demo limit of 3 endpoints reached' });
+    expect(await countEndpoints()).toBe(3);
+
+    // The cap is per application, not global.
+    expect((await createMany(await createSession(), 1))[0].status).toBe(201);
+  });
+
+  it('does not cap a non-demo application', async () => {
+    const api_key = generateApiKey();
+    await pool.query("INSERT INTO applications (name, api_key_hash) VALUES ('real', $1)", [
+      hashApiKey(api_key),
+    ]);
+    const results = await createMany({ api_key, token: 'a'.repeat(64) }, 5);
+    expect(results.map((r) => r.status)).toEqual([201, 201, 201, 201, 201]);
+  });
+});
+
+describe('malformed JSON', () => {
+  it.each([true, false])('returns 400 (DEMO_MODE %s)', async (demoMode) => {
+    env.DEMO_MODE = demoMode;
+    const res = await request(createApp())
+      .post('/events')
+      .set('content-type', 'application/json')
+      .send('{"type": ');
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: 'invalid JSON' });
   });
 });
 

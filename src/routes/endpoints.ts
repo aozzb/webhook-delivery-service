@@ -1,5 +1,8 @@
 import { Router } from 'express';
+import type { Pool, PoolClient } from 'pg';
+import { env } from '../config/env';
 import { pool } from '../lib/db';
+import { DEMO_CAPS, insertWithinDemoCap } from '../lib/demo';
 import { generateSecret } from '../lib/crypto';
 import { asyncHandler } from '../lib/async-handler';
 import { validateBody } from '../middleware/validate';
@@ -40,14 +43,23 @@ endpointsRouter.post(
 
     const secret = generateSecret();
 
-    const { rows } = await pool.query(
-      `INSERT INTO endpoints
-         (application_id, url, secret, event_types, rate_limit_per_sec, max_concurrency)
-       VALUES ($1, $2, $3, $4, $5, $6)
-       RETURNING id, url, status, event_types, rate_limit_per_sec, max_concurrency, created_at`,
-      [req.application!.id, url, secret, event_types, rate_limit_per_sec ?? null, max_concurrency ?? null]
-    );
+    const appId = req.application!.id;
+    const insertEndpoint = (db: Pool | PoolClient) =>
+      db.query(
+        `INSERT INTO endpoints
+           (application_id, url, secret, event_types, rate_limit_per_sec, max_concurrency)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         RETURNING id, url, status, event_types, rate_limit_per_sec, max_concurrency, created_at`,
+        [appId, url, secret, event_types, rate_limit_per_sec ?? null, max_concurrency ?? null]
+      );
+    const ins = env.DEMO_MODE
+      ? await insertWithinDemoCap(appId, 'endpoints', insertEndpoint)
+      : await insertEndpoint(pool);
+    if (!ins) {
+      res.status(429).json({ error: `demo limit of ${DEMO_CAPS.endpoints} endpoints reached` });
+      return;
+    }
 
-    res.status(201).json({ ...rows[0], secret });
+    res.status(201).json({ ...ins.rows[0], secret });
   })
 );

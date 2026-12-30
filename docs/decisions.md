@@ -440,9 +440,10 @@ A running log of choices: what we picked, why, and the trade-off.
 - **Abuse limits:** Anonymous visitors must not be able to aim the worker at
   anyone, so `assertUrlAllowed` (endpoint creation and worker) accepts only our own
   receiver URLs, compared after parsing so look-alike hosts and `..` paths fail.
-  Also: registration is off, sessions/publishes/replays/mode changes are
+  Also: registration is off, sessions/endpoints/publishes/replays/mode changes are
   rate-limited per IP, bodies are capped at 10 KB, and each demo application gets
-  100 events. The cap locks the session row so concurrent publishes can't pass it.
+  100 events and 3 endpoints, so at most 300 deliveries. The caps lock the session
+  row so concurrent requests can't pass them.
 - **Cleanup:** The scheduler deletes demo applications after 24 hours, at startup
   and hourly. A `demo_sessions` row is what marks an application as a demo one, so
   others are never deleted.
@@ -450,3 +451,11 @@ A running log of choices: what we picked, why, and the trade-off.
   and are per instance. `trust proxy` is 1, so exactly one proxy must sit in front;
   with none, clients can spoof their IP. Endpoints created before demo mode was
   turned on stop receiving deliveries while it is on.
+
+### Malformed JSON returns 400 (all modes)
+- **What:** The central error handler maps body-parser's parse failure to 400
+  `{ "error": "invalid JSON" }`.
+- **Why:** It is the client's mistake. As a 500 it told clients to retry a request
+  that can never succeed, and filled the error log.
+- **Trade-off:** These requests are no longer logged as errors, only in the normal
+  request log.

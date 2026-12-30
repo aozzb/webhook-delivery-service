@@ -84,6 +84,7 @@ export function createDemoRouter(): Router {
   });
 
   // These only count the request, then fall through to the regular routes.
+  router.post('/endpoints', perIp(10, MINUTE_MS));
   router.post('/events', perIp(60, MINUTE_MS));
   router.post('/deliveries/:id/replay', perIp(30, MINUTE_MS));
 

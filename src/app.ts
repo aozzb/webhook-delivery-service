@@ -50,6 +50,10 @@ export function createApp() {
       res.status(413).json({ error: 'request body too large' });
       return;
     }
+    if (err?.type === 'entity.parse.failed') {
+      res.status(400).json({ error: 'invalid JSON' });
+      return;
+    }
     logger.error({ err }, 'unhandled request error');
     res.status(500).json({ error: 'internal server error' });
   };

@@ -2,7 +2,8 @@ import type { PoolClient, QueryResult } from 'pg';
 import { env } from '../config/env';
 import { withTransaction } from './db';
 
-export const DEMO_MAX_EVENTS = 100;
+/** Most rows a demo application may have in each table. */
+export const DEMO_CAPS = { events: 100, endpoints: 3 };
 
 /** PUBLIC_BASE_URL as origin + path without trailing slashes. */
 function publicBase(): { origin: string; path: string } {
@@ -38,12 +39,14 @@ export function hideDemoToken(url: string): string {
 }
 
 /**
- * Run an event insert unless the demo application is at its cap (then undefined).
- * Locking the session row makes concurrent publishes count one at a time, so they
- * cannot slip past the cap together. Non-demo applications are not capped.
+ * Run an insert into `table` unless the demo application is at its cap for it
+ * (then undefined). Locking the session row makes concurrent requests count one at
+ * a time, so they cannot slip past the cap together. Non-demo applications are not
+ * capped.
  */
-export async function insertWithinEventCap(
+export async function insertWithinDemoCap(
   applicationId: string,
+  table: keyof typeof DEMO_CAPS,
   insert: (client: PoolClient) => Promise<QueryResult>
 ): Promise<QueryResult | undefined> {
   return withTransaction(async (client) => {
@@ -53,10 +56,10 @@ export async function insertWithinEventCap(
     );
     if (session.rows.length > 0) {
       const { rows } = await client.query<{ c: number }>(
-        'SELECT count(*)::int AS c FROM events WHERE application_id = $1',
+        `SELECT count(*)::int AS c FROM ${table} WHERE application_id = $1`,
         [applicationId]
       );
-      if (rows[0].c >= DEMO_MAX_EVENTS) return undefined;
+      if (rows[0].c >= DEMO_CAPS[table]) return undefined;
     }
     return insert(client);
   });
