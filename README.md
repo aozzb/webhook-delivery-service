@@ -234,10 +234,12 @@ Inside Docker Compose these are set for you; defaults shown below.
 | `LOG_LEVEL` | `info` | pino log level |
 | `DATABASE_URL` | — | Postgres connection string |
 | `REDIS_URL` | — | Redis connection string |
+| `PG_POOL_MAX` | `10` | Max Postgres connections per process |
 | `DELIVERY_TIMEOUT_MS` | `8000` | Hard timeout per outbound POST |
 | `MAX_ATTEMPTS` | `6` | Attempts before a delivery is `dead` |
 | `BACKOFF_BASE_MS` / `BACKOFF_CAP_MS` | `1000` / `300000` | Backoff base and cap |
 | `WORKER_CONCURRENCY` | `10` | Jobs processed concurrently per worker |
+| `WORKER_DRAIN_DELAY_SEC` | `5` | Seconds an idle worker blocks on Redis per poll (higher = fewer idle commands) |
 | `SIGNATURE_TOLERANCE_SEC` | `300` | Replay window for signature verification |
 | `ENDPOINT_RATE_LIMIT_PER_SEC` | `100` | Default per-endpoint send rate |
 | `ENDPOINT_MAX_CONCURRENCY` | `20` | Default per-endpoint in-flight cap |

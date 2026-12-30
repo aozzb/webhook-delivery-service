@@ -1,40 +1,13 @@
-import { Worker } from 'bullmq';
-import { env } from '../config/env';
 import { logger } from '../lib/logger';
-import { redis, closeRedis } from '../lib/redis';
+import { closeRedis } from '../lib/redis';
 import { closeDb } from '../lib/db';
-import { DELIVERY_QUEUE, type DeliveryJobData } from '../lib/queue';
-import { processDelivery } from './processor';
-import { backoffDelay } from './backoff';
+import { startWorker } from './worker';
+
+/** The delivery worker process. */
+const worker = startWorker();
 
 /**
- * The delivery worker process. Consumes jobs from the `deliveries` queue and
- * runs the delivery processor. Retry scheduling is BullMQ-native: `attempts`
- * comes from the job, and the custom backoff strategy supplies the delay.
- */
-const worker = new Worker<DeliveryJobData>(DELIVERY_QUEUE, processDelivery, {
-  connection: redis,
-  concurrency: env.WORKER_CONCURRENCY,
-  settings: {
-    // BullMQ calls this with the post-increment attempt count.
-    backoffStrategy: (attemptsMade: number) => backoffDelay(attemptsMade),
-  },
-});
-
-worker.on('failed', (job, err) => {
-  logger.warn({ jobId: job?.id, err: err.message }, 'job failed (retry or dead)');
-});
-worker.on('error', (err) => {
-  logger.error({ err }, 'worker error');
-});
-
-logger.info(
-  { concurrency: env.WORKER_CONCURRENCY, maxAttempts: env.MAX_ATTEMPTS },
-  'delivery worker started'
-);
-
-/**
- * Graceful shutdown: worker.close() stops picking up new jobs and waits for
+ * Graceful shutdown: worker.stop() stops picking up new jobs and waits for
  * in-flight jobs to finish (BullMQ releases their locks if interrupted), then
  * we close DB and Redis. A hard timeout guards against a stuck job.
  */
@@ -48,7 +21,7 @@ async function shutdown(signal: string) {
   forced.unref();
 
   try {
-    await worker.close();
+    await worker.stop();
     await Promise.allSettled([closeRedis(), closeDb()]);
     logger.info('worker shutdown complete');
     process.exit(0);

@@ -410,3 +410,21 @@ A running log of choices: what we picked, why, and the trade-off.
 - **Trade-off:** Endpoints that relied on a redirect (http to https, trailing
   slash) now fail and must register their final URL. Cancelling a body over 4 KB
   closes the connection, so it cannot be reused for the next delivery.
+
+### Single-process mode (src/all.ts)
+- **What:** `npm run start:all` runs the API, worker and scheduler in one Node
+  process. Startup logic lives in `startApi()`, `startWorker()` and
+  `startScheduler()`, each returning a `stop()` that stops only that component.
+  The three separate entry points remain, and Compose still uses them. The
+  scheduler now also sweeps once at startup.
+- **Why:** Small deployments can run one service instead of three. The components
+  share one Redis client and one Postgres pool, so only the entry point may close
+  them, handle signals or exit; otherwise one component's shutdown would cut off
+  another's in-flight work.
+- **Shutdown order:** sweeper, HTTP server, worker, queue, Redis, Postgres: stop
+  what creates work, drain it, then close the connections it needs. Forced exit
+  with code 1 after 20s, so the platform's kill grace period must be longer
+  (Docker's default is 10s). A delivery cut off that way is retried after BullMQ
+  detects the stalled job, so the receiver may see it twice (at-least-once).
+- **Trade-off:** No isolation or independent scaling: a crash or a blocked event
+  loop takes down all three, and PG_POOL_MAX is shared between them.

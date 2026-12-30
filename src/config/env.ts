@@ -13,6 +13,8 @@ const envSchema = z.object({
     .default('info'),
   DATABASE_URL: z.string().url(),
   REDIS_URL: z.string().url(),
+  // Max Postgres connections per process.
+  PG_POOL_MAX: z.coerce.number().int().positive().default(10),
 
   // --- CP3 delivery/worker config (defaults so the API process is unaffected) ---
   // Hard timeout for each outbound POST (engineering rule: 5-10s).
@@ -24,6 +26,8 @@ const envSchema = z.object({
   BACKOFF_CAP_MS: z.coerce.number().int().positive().default(300000),
   // How many deliveries a single worker processes concurrently.
   WORKER_CONCURRENCY: z.coerce.number().int().positive().default(10),
+  // How long an idle worker blocks on Redis per poll. Higher = fewer idle commands.
+  WORKER_DRAIN_DELAY_SEC: z.coerce.number().int().positive().default(5),
   // Replay-protection window for signature verification (receiver side).
   SIGNATURE_TOLERANCE_SEC: z.coerce.number().int().positive().default(300),
 

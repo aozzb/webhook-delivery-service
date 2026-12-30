@@ -8,6 +8,7 @@ import { logger } from './logger';
  */
 export const pool = new Pool({
   connectionString: env.DATABASE_URL,
+  max: env.PG_POOL_MAX,
   // Fail a checkout quickly rather than hanging if the DB is unreachable.
   connectionTimeoutMillis: 5000,
 });
