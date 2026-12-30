@@ -368,3 +368,17 @@ A running log of choices: what we picked, why, and the trade-off.
   out the cooldown before replaying.
 - **Why:** This is real, correct behaviour; documenting it (rather than disabling
   the breaker in tests) keeps the experiments representative.
+
+### Circuit breaker: no permanently stuck half-open state; replay resets it
+- **What:** A permanent 4xx closes the breaker; a throttled half-open trial gives
+  its slot back; blocked checks no longer count as trials; every `cb:*` key has a
+  TTL (half-open: `2 * (CB_OPEN_MS + DELIVERY_TIMEOUT_MS)`, set once on entry;
+  otherwise `max(10 min, 2 * CB_OPEN_MS)`). `POST /deliveries/:id/replay` clears
+  the endpoint's breaker, superseding the "wait out the cooldown" note above.
+- **Why:** A trial that ended without a success or retryable failure (4xx,
+  throttle, worker crash) kept its slot, blocking the endpoint forever. A replay
+  means the operator believes the receiver is fixed.
+- **Trade-off:** An expired key reads as closed, so after a crashed trial a
+  still-down endpoint gets up to CB_FAILURE_THRESHOLD more real POSTs before
+  re-opening, and failures over 10 min apart no longer add up. Replaying to a
+  still-broken receiver likewise lets that traffic through again.

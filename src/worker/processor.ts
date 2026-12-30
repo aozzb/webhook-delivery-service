@@ -7,7 +7,7 @@ import { assertUrlAllowed, SsrfBlockedError } from '../lib/ssrf';
 import { backoffDelay } from './backoff';
 import { isRetryableStatus } from './classify';
 import { acquire } from './limiter';
-import { checkGate, onSuccess, onFailure } from './circuit-breaker';
+import { checkGate, onSuccess, onFailure, releaseTrial } from './circuit-breaker';
 import {
   loadDeliveryContext,
   recordAttempt,
@@ -97,6 +97,8 @@ export async function processDelivery(job: Job<DeliveryJobData>, token?: string)
   const slot = await acquire(ctx.endpointId, ctx.rateLimitPerSec, ctx.maxConcurrency);
   if (!slot.ok) {
     logger.debug({ deliveryId, endpointId: ctx.endpointId, reason: slot.reason }, 'throttled; rescheduling');
+    // No POST will happen, so give a half-open trial slot back.
+    if (gate === 'half-open') await releaseTrial(ctx.endpointId);
     await job.moveToDelayed(Date.now() + 1000, token);
     throw new DelayedError();
   }
@@ -156,8 +158,9 @@ export async function processDelivery(job: Job<DeliveryJobData>, token?: string)
   }
 
   if (outcome === 'permanent') {
-    // A permanent 4xx is a client error, not an availability problem, so it does
-    // NOT trip the circuit breaker.
+    // A permanent 4xx is a client error, not an availability problem: the endpoint
+    // is reachable, so it closes the breaker rather than counting against it.
+    await onSuccess(ctx.endpointId);
     const reason = `permanent HTTP ${statusCode}`;
     await markFailed(deliveryId, attemptNumber, reason);
     logger.warn({ deliveryId, attemptNumber, statusCode }, 'delivery failed permanently (no retry)');
