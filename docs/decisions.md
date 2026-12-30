@@ -421,10 +421,32 @@ A running log of choices: what we picked, why, and the trade-off.
   share one Redis client and one Postgres pool, so only the entry point may close
   them, handle signals or exit; otherwise one component's shutdown would cut off
   another's in-flight work.
-- **Shutdown order:** sweeper, HTTP server, worker, queue, Redis, Postgres: stop
-  what creates work, drain it, then close the connections it needs. Forced exit
+- **Shutdown order:** sweeper, worker, HTTP server, queue, Redis, Postgres. The
+  worker drains before the HTTP server stops because in demo mode it delivers to
+  this same server; events published meanwhile wait in the queue for the next
+  start. The connections close last because every step needs them. Forced exit
   with code 1 after 20s, so the platform's kill grace period must be longer
   (Docker's default is 10s). A delivery cut off that way is retried after BullMQ
   detects the stalled job, so the receiver may see it twice (at-least-once).
 - **Trade-off:** No isolation or independent scaling: a crash or a blocked event
   loop takes down all three, and PG_POOL_MAX is shared between them.
+
+### Demo mode (DEMO_MODE=true)
+- **What:** `POST /demo/sessions` creates a throwaway application whose endpoint is
+  a receiver on this same server; the visitor sets it to answer 200, 500, 429 or
+  not at all. Deliveries run through the normal queue, worker and signing.
+- **Why:** Visitors can watch retries, the DLQ and replay without registering or
+  hosting a receiver.
+- **Abuse limits:** Anonymous visitors must not be able to aim the worker at
+  anyone, so `assertUrlAllowed` (endpoint creation and worker) accepts only our own
+  receiver URLs, compared after parsing so look-alike hosts and `..` paths fail.
+  Also: registration is off, sessions/publishes/replays/mode changes are
+  rate-limited per IP, bodies are capped at 10 KB, and each demo application gets
+  100 events. The cap locks the session row so concurrent publishes can't pass it.
+- **Cleanup:** The scheduler deletes demo applications after 24 hours, at startup
+  and hourly. A `demo_sessions` row is what marks an application as a demo one, so
+  others are never deleted.
+- **Trade-off:** Rate-limit counts live in process memory: they reset on restart
+  and are per instance. `trust proxy` is 1, so exactly one proxy must sit in front;
+  with none, clients can spoof their IP. Endpoints created before demo mode was
+  turned on stop receiving deliveries while it is on.

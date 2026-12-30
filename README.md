@@ -246,6 +246,8 @@ Inside Docker Compose these are set for you; defaults shown below.
 | `CB_FAILURE_THRESHOLD` / `CB_OPEN_MS` / `CB_HALF_OPEN_MAX` | `5` / `30000` / `1` | Circuit breaker tuning |
 | `SWEEP_INTERVAL_MS` / `SWEEP_BATCH` | `10000` / `100` | Sweeper cadence and batch size |
 | `SSRF_ALLOW_PRIVATE` | `false` | Dev-only: allow private IPs (so the in-cluster chaos receiver is reachable) |
+| `DEMO_MODE` | `false` | Public demo: throwaway sessions with a built-in receiver, rate limits, and no other receiver URLs |
+| `PUBLIC_BASE_URL` | — | This server's public URL; required when `DEMO_MODE` is `true` |
 
 ## Testing
 

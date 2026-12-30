@@ -49,6 +49,21 @@ const envSchema = z.object({
   // Reconciling sweeper (scheduler process).
   SWEEP_INTERVAL_MS: z.coerce.number().int().positive().default(10000),
   SWEEP_BATCH: z.coerce.number().int().positive().default(100),
+
+  // --- Demo mode: public throwaway sessions with a built-in receiver ---
+  DEMO_MODE: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+  // Where this server is reachable from outside, e.g. https://demo.example.com
+  PUBLIC_BASE_URL: z
+    .string()
+    .url()
+    .regex(/^https?:\/\//i, 'must be http(s)')
+    .optional(),
+}).refine((e) => !e.DEMO_MODE || e.PUBLIC_BASE_URL, {
+  path: ['PUBLIC_BASE_URL'],
+  message: 'required when DEMO_MODE is true',
 });
 
 const parsed = envSchema.safeParse(process.env);

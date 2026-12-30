@@ -1,5 +1,6 @@
 import { DelayedError, type Job } from 'bullmq';
 import { env } from '../config/env';
+import { hideDemoToken } from '../lib/demo';
 import { logger } from '../lib/logger';
 import { sign } from '../lib/signing';
 import type { DeliveryJobData } from '../lib/queue';
@@ -93,7 +94,7 @@ export async function processDelivery(job: Job<DeliveryJobData>, token?: string)
         responseSnippet: null,
       });
       await markFailed(deliveryId, attemptNumber, `SSRF blocked: ${err.message}`);
-      logger.warn({ deliveryId, url: ctx.url, reason: err.message }, 'delivery blocked by SSRF');
+      logger.warn({ deliveryId, url: hideDemoToken(ctx.url), reason: err.message }, 'delivery blocked by SSRF');
       return;
     }
     throw err;

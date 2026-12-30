@@ -28,8 +28,9 @@ async function main() {
 }
 
 /**
- * Stop whatever creates work before whatever does it, and close the shared
- * connections last because every step before that still needs them.
+ * Drain the worker while the API is still listening: in demo mode the worker
+ * delivers to this same server. Events published meanwhile just wait in the queue
+ * for the next start. Shared connections close last because every step needs them.
  */
 async function shutdown(signal: string) {
   if (shuttingDown) return;
@@ -43,8 +44,8 @@ async function shutdown(signal: string) {
 
   const steps: [string, () => Promise<unknown> | undefined][] = [
     ['scheduler', () => scheduler?.stop()],
-    ['api', () => api?.stop()],
     ['worker', () => worker?.stop()],
+    ['api', () => api?.stop()],
     ['queue', () => deliveryQueue.close()],
     ['redis', closeRedis],
     ['postgres', closeDb],
