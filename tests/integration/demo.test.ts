@@ -145,6 +145,19 @@ describe('demo flow', () => {
   });
 });
 
+describe('demo page', () => {
+  it('serves GET /demo and redirects GET / to it', async () => {
+    const page = await request(demo).get('/demo');
+    expect(page.status).toBe(200);
+    expect(page.type).toBe('text/html');
+    expect(page.text).toContain('Start demo');
+
+    const root = await request(demo).get('/');
+    expect(root.status).toBe(302);
+    expect(root.headers.location).toBe('/demo');
+  });
+});
+
 describe('demo receiver', () => {
   it('verifies the signature over the raw body', async () => {
     const s = await createSession();
@@ -394,6 +407,8 @@ describe('with DEMO_MODE false', () => {
     const s = await createSession();
     env.DEMO_MODE = false;
     const app = createApp();
+    expect((await request(app).get('/demo')).status).toBe(404);
+    expect((await request(app).get('/')).status).toBe(404);
     expect((await request(app).post('/demo/sessions')).status).toBe(404);
     expect(
       (await request(app).put(`/demo/sessions/${s.token}/mode`).send({ mode: '500' })).status

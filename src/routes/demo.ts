@@ -9,6 +9,7 @@ import { demoReceiverUrl } from '../lib/demo';
 import { verify } from '../lib/signing';
 import { validateBody } from '../middleware/validate';
 import { demoModeSchema } from '../schemas';
+import { DEMO_PAGE } from './demo-page';
 
 /**
  * Demo mode only (see app.ts): public visitors get a throwaway application whose
@@ -16,6 +17,11 @@ import { demoModeSchema } from '../schemas';
  */
 
 const MINUTE_MS = 60_000;
+
+/** Lets the page run its inline code and call this server, and nothing else. */
+const PAGE_CSP =
+  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
+  "img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 /** At most `limit` requests per IP per window. Counts are kept in this process. */
 const perIp = (limit: number, windowMs: number) =>
@@ -78,6 +84,11 @@ demoReceiverRouter.post(
 /** Everything else. Must be mounted before the regular routers it restricts. */
 export function createDemoRouter(): Router {
   const router = Router();
+
+  router.get('/', (_req, res) => res.redirect('/demo'));
+  router.get('/demo', (_req, res) => {
+    res.set('content-security-policy', PAGE_CSP).type('html').send(DEMO_PAGE);
+  });
 
   router.post('/applications', (_req, res) => {
     res.status(403).json({ error: 'disabled in demo mode; use POST /demo/sessions' });

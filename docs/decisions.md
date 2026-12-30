@@ -459,3 +459,17 @@ A running log of choices: what we picked, why, and the trade-off.
   that can never succeed, and filled the error log.
 - **Trade-off:** These requests are no longer logged as errors, only in the normal
   request log.
+
+### Public demo page (GET /demo)
+- **What:** One self-contained HTML page (vanilla CSS and JS in
+  `src/routes/demo-page.ts`) that walks a visitor through failure, retries, the
+  dead-letter queue and replay. `GET /` redirects to it. Demo mode only.
+- **Why:** It uses only the public API, so what it shows is what really happened.
+  Checklist steps tick from delivery data, not from button clicks. No build step
+  keeps the Docker image and deployment unchanged.
+- **Polling, not push:** Once a second, only while something is pending and the tab
+  is visible, and details are fetched only for deliveries that changed. Simple and
+  cheap enough here; server-sent events would need Redis pub/sub between processes.
+- **Trade-off:** Runs before and after a replay are told apart by attempt numbers
+  starting over at 1. A delivery the sweeper recovered starts over too, so the page
+  would label that run "After replay".
