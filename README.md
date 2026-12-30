@@ -9,8 +9,7 @@ every real webhook system has to solve.
 
 ## Live demo
 
-> **URL: `<ADD LIVE DEMO URL HERE>`** (not deployed yet;
-> [run it locally](docs/demo.md#8-run-the-public-demo-page-locally) meanwhile)
+> **[Try the live demo](https://webhook-delivery-service-production-8f17ca19.up.railway.app)**
 
 No sign-up. The page gives you a private sandbox with its own receiver:
 
