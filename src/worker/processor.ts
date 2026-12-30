@@ -19,6 +19,36 @@ import {
 
 const TERMINAL = new Set(['succeeded', 'failed', 'dead']);
 const SNIPPET_MAX = 500;
+const BODY_READ_MAX_BYTES = 4096;
+
+/**
+ * Read the start of the response body for the attempt log. The receiver controls
+ * the body, so read a bounded amount and then cancel the stream, which also frees
+ * the connection. Never throws: once the status has arrived it decides the
+ * outcome, so a body that fails or times out just yields what was read so far.
+ */
+async function readSnippet(res: Response): Promise<string> {
+  if (!res.body) return '';
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let text = '';
+  let bytesLeft = BODY_READ_MAX_BYTES;
+  try {
+    while (bytesLeft > 0) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const chunk = value.subarray(0, bytesLeft);
+      bytesLeft -= chunk.length;
+      text += decoder.decode(chunk, { stream: true });
+    }
+  } catch {
+    // Keep the partial text.
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+  // Postgres text columns reject NUL characters.
+  return text.replaceAll('\0', '').slice(0, SNIPPET_MAX);
+}
 
 /**
  * Process one delivery job.
@@ -123,12 +153,14 @@ export async function processDelivery(job: Job<DeliveryJobData>, token?: string)
         'x-webhook-signature': `sha256=${signature}`,
       },
       body,
+      // Never follow redirects: the target has not passed the SSRF check.
+      redirect: 'manual',
       // Hard timeout so a hanging receiver can never block the worker.
       signal: AbortSignal.timeout(env.DELIVERY_TIMEOUT_MS),
     });
 
     statusCode = res.status;
-    responseSnippet = (await res.text().catch(() => '')).slice(0, SNIPPET_MAX);
+    responseSnippet = await readSnippet(res);
 
     if (res.ok) {
       outcome = 'success';
@@ -158,10 +190,14 @@ export async function processDelivery(job: Job<DeliveryJobData>, token?: string)
   }
 
   if (outcome === 'permanent') {
-    // A permanent 4xx is a client error, not an availability problem: the endpoint
-    // is reachable, so it closes the breaker rather than counting against it.
+    // A permanent 4xx (or a 3xx, which we never follow) is not an availability
+    // problem: the endpoint is reachable, so it closes the breaker rather than
+    // counting against it.
     await onSuccess(ctx.endpointId);
-    const reason = `permanent HTTP ${statusCode}`;
+    const isRedirect = statusCode !== null && statusCode >= 300 && statusCode < 400;
+    const reason = isRedirect
+      ? `redirect not followed (HTTP ${statusCode})`
+      : `permanent HTTP ${statusCode}`;
     await markFailed(deliveryId, attemptNumber, reason);
     logger.warn({ deliveryId, attemptNumber, statusCode }, 'delivery failed permanently (no retry)');
     return; // do NOT throw -> BullMQ will not retry

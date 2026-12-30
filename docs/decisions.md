@@ -397,3 +397,16 @@ A running log of choices: what we picked, why, and the trade-off.
   was lost to our outage, and receivers dedupe on the event id. A job that always
   fails this way is retried indefinitely, at most about once a minute, instead of
   reaching the DLQ. The sweep also costs extra Redis lookups per due row.
+
+### Outbound requests: no redirects, bounded response reads
+- **What:** The worker POSTs with `redirect: 'manual'`; any 3xx is a permanent
+  failure ("redirect not followed") that closes the circuit breaker like a 4xx.
+  It reads at most 4 KB of the response, cancels the rest, and strips NUL
+  characters from the 500-character snippet.
+- **Why:** The SSRF check covers only the registered URL, so a public URL could
+  redirect the worker to an internal address. An unbounded body could exhaust
+  worker memory. Postgres text columns reject NUL, so such a response made
+  recording the attempt throw.
+- **Trade-off:** Endpoints that relied on a redirect (http to https, trailing
+  slash) now fail and must register their final URL. Cancelling a body over 4 KB
+  closes the connection, so it cannot be reused for the next delivery.
