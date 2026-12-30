@@ -382,3 +382,18 @@ A running log of choices: what we picked, why, and the trade-off.
   still-down endpoint gets up to CB_FAILURE_THRESHOLD more real POSTs before
   re-opening, and failures over 10 min apart no longer add up. Replaying to a
   still-broken receiver likewise lets that traffic through again.
+
+### Sweeper replaces failed jobs of still-pending deliveries
+- **What:** For each due 'pending' row the sweeper looks up its job. None:
+  enqueue. 'failed': push next_attempt_at 60s out (only if the row is still
+  pending), remove the job and enqueue a fresh one. Any other state: leave it.
+  One row's error is logged and does not stop the sweep.
+- **Why:** If Postgres is unreachable while a job uses up its retries, or a job
+  stalls too often, BullMQ fails the job but the row stays 'pending'. jobId dedupe
+  then made the sweeper's enqueue a silent no-op, and replay refuses pending rows,
+  so the delivery was stranded forever.
+- **Trade-off:** A recovered delivery gets a fresh attempt budget, so a receiver
+  can see more than MAX_ATTEMPTS POSTs for one event. Intentional: the old budget
+  was lost to our outage, and receivers dedupe on the event id. A job that always
+  fails this way is retried indefinitely, at most about once a minute, instead of
+  reaching the DLQ. The sweep also costs extra Redis lookups per due row.
