@@ -343,6 +343,7 @@ export const DEMO_PAGE = String.raw`<!doctype html>
       }
       throw problem('limit', 'Too many requests from your network. Try again ' + waitText(res.headers.get('retry-after')) + '.');
     }
+    if (res.status === 503 && /^The demo is busy/.test(data.error || '')) throw problem('busy', data.error);
     if (res.status === 413) throw problem('input', 'That event is too large. The limit is 10 KB.');
     throw problem('server', 'The server could not do that (HTTP ' + res.status + (data.error ? ': ' + data.error : '') + ').');
   }

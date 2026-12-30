@@ -1,11 +1,12 @@
 import { randomBytes } from 'crypto';
-import express, { Router } from 'express';
-import { rateLimit } from 'express-rate-limit';
+import { isIP } from 'net';
+import express, { Router, type Request } from 'express';
+import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 import { env } from '../config/env';
 import { asyncHandler } from '../lib/async-handler';
 import { generateApiKey, generateSecret, hashApiKey } from '../lib/crypto';
 import { pool, withTransaction } from '../lib/db';
-import { demoReceiverUrl } from '../lib/demo';
+import { demoReceiverUrl, hasDemoSessionRoom } from '../lib/demo';
 import { verify } from '../lib/signing';
 import { validateBody } from '../middleware/validate';
 import { demoModeSchema } from '../schemas';
@@ -23,11 +24,19 @@ const PAGE_CSP =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
   "img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
+/** Who a request counts against: the client's address, or its subnet for IPv6. */
+function clientKey(req: Request): string {
+  const header = env.CLIENT_IP_HEADER && req.headers[env.CLIENT_IP_HEADER];
+  const ip = typeof header === 'string' && isIP(header) ? header : req.ip;
+  return ipKeyGenerator(ip ?? '');
+}
+
 /** At most `limit` requests per IP per window. Counts are kept in this process. */
 const perIp = (limit: number, windowMs: number) =>
   rateLimit({
     windowMs,
     limit,
+    keyGenerator: clientKey,
     standardHeaders: 'draft-7',
     legacyHeaders: false,
     message: { error: 'too many requests; try again later' },
@@ -107,7 +116,8 @@ export function createDemoRouter(): Router {
       const apiKey = generateApiKey();
       const token = randomBytes(32).toString('hex');
 
-      await withTransaction(async (client) => {
+      const created = await withTransaction(async (client) => {
+        if (!(await hasDemoSessionRoom(client))) return false;
         const application = await client.query<{ id: string }>(
           "INSERT INTO applications (name, api_key_hash) VALUES ('demo', $1) RETURNING id",
           [hashApiKey(apiKey)]
@@ -122,7 +132,12 @@ export function createDemoRouter(): Router {
           'INSERT INTO demo_sessions (token, application_id, endpoint_id) VALUES ($1, $2, $3)',
           [token, application.rows[0].id, endpoint.rows[0].id]
         );
+        return true;
       });
+      if (!created) {
+        res.status(503).json({ error: 'The demo is busy. Please try again later.' });
+        return;
+      }
 
       res.status(201).json({ api_key: apiKey, token });
     })

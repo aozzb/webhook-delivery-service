@@ -5,6 +5,12 @@ import { withTransaction } from './db';
 /** Most rows a demo application may have in each table. */
 export const DEMO_CAPS = { events: 100, endpoints: 3 };
 
+/** Most demo sessions that may exist at once. Cleanup makes room again. */
+export const DEMO_MAX_SESSIONS = 200;
+
+// Any fixed number works, as long as nothing else uses it as an advisory lock.
+const SESSION_CAP_LOCK = 7_346_001;
+
 /** PUBLIC_BASE_URL as origin + path without trailing slashes. */
 function publicBase(): { origin: string; path: string } {
   const base = new URL(env.PUBLIC_BASE_URL!); // required by env.ts in demo mode
@@ -36,6 +42,19 @@ export function isDemoReceiverUrl(url: URL): boolean {
 export function hideDemoToken(url: string): string {
   if (!env.DEMO_MODE) return url;
   return url.replace(/(\/demo\/(?:receiver|sessions)\/)[^/?]+/i, '$1[token]');
+}
+
+/**
+ * Is there room for one more demo session? Call it in the transaction that creates
+ * the session: the lock is held until that ends, so concurrent requests count one
+ * at a time. (There is no row to lock here, unlike in insertWithinDemoCap.)
+ */
+export async function hasDemoSessionRoom(client: PoolClient): Promise<boolean> {
+  await client.query('SELECT pg_advisory_xact_lock($1)', [SESSION_CAP_LOCK]);
+  const { rows } = await client.query<{ c: number }>(
+    'SELECT count(*)::int AS c FROM demo_sessions'
+  );
+  return rows[0].c < DEMO_MAX_SESSIONS;
 }
 
 /**

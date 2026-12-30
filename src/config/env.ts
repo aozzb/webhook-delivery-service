@@ -61,6 +61,13 @@ const envSchema = z.object({
     .url()
     .regex(/^https?:\/\//i, 'must be http(s)')
     .optional(),
+  // Header holding the client's address, for the per-IP limits, e.g. x-real-ip.
+  // Set it ONLY behind a proxy that overwrites this header; otherwise clients can
+  // send their own value and get around the limits.
+  CLIENT_IP_HEADER: z
+    .string()
+    .regex(/^[a-z0-9_-]+$/, 'must be a lowercase header name')
+    .optional(),
 }).refine((e) => !e.DEMO_MODE || e.PUBLIC_BASE_URL, {
   path: ['PUBLIC_BASE_URL'],
   message: 'required when DEMO_MODE is true',

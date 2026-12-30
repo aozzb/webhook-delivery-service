@@ -38,6 +38,7 @@ afterAll(async () => {
 beforeEach(async () => {
   env.DEMO_MODE = true;
   env.PUBLIC_BASE_URL = base;
+  env.CLIENT_IP_HEADER = undefined;
   await truncateAll();
   worker = startTestWorker();
   // Closing a worker that is still connecting makes ioredis reject unhandled.
@@ -295,6 +296,81 @@ describe('demo limits', () => {
     expect(statuses[limit]).toBe(429);
     const otherIp = await request(demo)[method](path).set('x-forwarded-for', nextIp());
     expect(otherIp.status).not.toBe(429);
+  });
+
+  describe('client address', () => {
+    /** The status after `n` earlier requests, each with the headers `headers(i)` gives. */
+    async function statusAfter(n: number, headers: (i: number) => Record<string, string>) {
+      let status = 0;
+      for (let i = 0; i <= n; i++) {
+        status = (await request(demo).post('/endpoints').set(headers(i))).status;
+      }
+      return status;
+    }
+
+    it('uses CLIENT_IP_HEADER, so changing X-Forwarded-For does not reset the limit', async () => {
+      env.CLIENT_IP_HEADER = 'x-real-ip';
+      const ip = nextIp();
+      const from = (realIp: string) => () => ({ 'x-real-ip': realIp, 'x-forwarded-for': nextIp() });
+      expect(await statusAfter(9, from(ip))).toBe(401);
+      expect(await statusAfter(0, from(ip))).toBe(429);
+      expect(await statusAfter(0, from(nextIp()))).toBe(401);
+    });
+
+    it('groups IPv6 addresses by subnet', async () => {
+      env.CLIENT_IP_HEADER = 'x-real-ip';
+      const same = (i: number) => ({ 'x-real-ip': `2001:db8:1:2::${i + 1}` });
+      expect(await statusAfter(10, same)).toBe(429);
+      expect(await statusAfter(0, () => ({ 'x-real-ip': '2001:db8:2:2::1' }))).toBe(401);
+    });
+
+    it('ignores X-Real-IP without CLIENT_IP_HEADER', async () => {
+      const ip = nextIp();
+      const headers = () => ({ 'x-real-ip': nextIp(), 'x-forwarded-for': ip });
+      expect(await statusAfter(10, headers)).toBe(429);
+    });
+
+    it.each([
+      ['missing', undefined],
+      ['not an IP', 'unknown'],
+      ['a list', '203.0.113.1, 203.0.113.2'],
+    ])('falls back to req.ip when the header is %s', async (_name, value) => {
+      env.CLIENT_IP_HEADER = 'x-real-ip';
+      const from = (ip: string) => (): Record<string, string> => ({
+        'x-forwarded-for': ip,
+        ...(value && { 'x-real-ip': value }),
+      });
+      expect(await statusAfter(10, from(nextIp()))).toBe(429);
+      expect(await statusAfter(0, from(nextIp()))).toBe(401);
+    });
+  });
+
+  it('allows 200 sessions at once, even for concurrent requests', async () => {
+    await pool.query(
+      `WITH a AS (
+         INSERT INTO applications (name, api_key_hash)
+         SELECT 'demo', 'filler-' || n FROM generate_series(1, 195) n RETURNING id
+       ), e AS (
+         INSERT INTO endpoints (application_id, url, secret, event_types)
+         SELECT id, 'http://filler.invalid', 'x', ARRAY['x'] FROM a RETURNING id, application_id
+       )
+       INSERT INTO demo_sessions (token, application_id, endpoint_id)
+       SELECT id::text, application_id, id FROM e`
+    );
+    const results = await Promise.all(
+      Array.from({ length: 12 }, async () =>
+        request(demo).post('/demo/sessions').set('x-forwarded-for', nextIp())
+      )
+    );
+    expect(results.filter((r) => r.status === 201)).toHaveLength(5);
+    const busy = results.filter((r) => r.status === 503);
+    expect(busy).toHaveLength(7);
+    expect(busy[0].body).toEqual({ error: 'The demo is busy. Please try again later.' });
+    const { rows } = await pool.query<{ c: number }>(
+      `SELECT (SELECT count(*) FROM demo_sessions)::int AS c,
+              (SELECT count(*) FROM applications)::int AS apps`
+    );
+    expect(rows[0]).toEqual({ c: 200, apps: 200 }); // rejected ones leave nothing behind
   });
 
   it('returns 413 for a body over 10 KB', async () => {

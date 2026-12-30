@@ -485,3 +485,19 @@ A running log of choices: what we picked, why, and the trade-off.
   bar's measured height so it never covers content or a focused control.
 - **Trade-off:** The bar takes permanent space on small screens, and the page moves by
   itself after a press. Desktop has neither.
+
+### Demo mode: client address header and session cap
+- **What:** `CLIENT_IP_HEADER` names a header (e.g. `x-real-ip`) that the per-IP limits
+  use as the visitor's address. Without it, or if it isn't one valid IP, they use
+  `req.ip` as before. At most 200 demo sessions can exist; after that,
+  `POST /demo/sessions` returns 503.
+- **Why:** `req.ip` is only right with exactly one proxy that adds to
+  `X-Forwarded-For`. Other setups make it wrong or let visitors choose it. The session
+  cap bounds the database even if someone gets around the per-IP limits.
+- **IPv6:** Addresses are grouped by /56 subnet, because one visitor usually has a whole
+  range of them.
+- **Concurrency:** Counting and inserting hold one Postgres advisory lock, so parallel
+  requests can't both take the last place.
+- **Trade-off:** The header is trusted blindly, so it must only be set behind a proxy
+  that overwrites it. One person with many addresses can fill the demo, and places only
+  free up when the cleanup deletes sessions older than 24 hours.

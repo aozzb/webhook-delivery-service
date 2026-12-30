@@ -129,10 +129,10 @@ service into a public sandbox:
   signing, and the receiver verifies the signature.
 - `POST /applications` is disabled, and only the built-in receiver URLs are accepted
   or delivered to. Existing pending deliveries to any other URL are marked `failed`.
-- Abuse limits: per-IP rate limits, 10 KB request bodies, and 100 events and 3
-  endpoints per sandbox. Sandboxes are deleted after 24 hours.
+- Abuse limits: per-IP rate limits, 10 KB request bodies, 100 events and 3 endpoints
+  per sandbox, and 200 sandboxes at once. Sandboxes are deleted after 24 hours.
 - Run it behind **exactly one** reverse proxy, which is where the visitor's IP is read
-  from. Rate-limit counts are in memory, so they reset on restart and are per
+  from, or set `CLIENT_IP_HEADER` if the proxy provides it in its own header. Rate-limit counts are in memory, so they reset on restart and are per
   instance.
 
 ## Tech stack
@@ -292,7 +292,7 @@ returns 403:
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
 | GET | `/demo` | none | The demo page (`/` redirects here) |
-| POST | `/demo/sessions` | none | Create a sandbox; returns its API key and token once |
+| POST | `/demo/sessions` | none | Create a sandbox; returns its API key and token once (503 when 200 exist) |
 | PUT | `/demo/sessions/:token/mode` | token in URL | Set the receiver to `200`, `500`, `429` or `timeout` |
 | POST | `/demo/receiver/:token` | webhook signature | The built-in receiver, called by the worker |
 
@@ -325,12 +325,13 @@ Inside Docker Compose these are set for you; defaults shown below.
 | `SSRF_ALLOW_PRIVATE` | `false` | Dev-only: allow private IPs (so the in-cluster chaos receiver is reachable) |
 | `DEMO_MODE` | `false` | Public demo: throwaway sessions with a built-in receiver, rate limits, and no other receiver URLs |
 | `PUBLIC_BASE_URL` | — | This server's public URL; required when `DEMO_MODE` is `true` |
+| `CLIENT_IP_HEADER` | — | Lowercase name of the header holding the visitor's IP, used by demo mode's per-IP limits (e.g. `x-real-ip`). Set it **only** behind a proxy that overwrites that header, or visitors can fake their IP. If unset, or the header isn't one valid IP, `X-Forwarded-For` from one proxy is used |
 
 ## Testing
 
 ```bash
 npm install          # install dependencies (for host-run tests/scripts)
-npm test             # 88 unit + integration tests (needs Postgres and Redis up)
+npm test             # 95 unit + integration tests (needs Postgres and Redis up)
 npm run lint         # eslint
 npx tsc --noEmit     # typecheck
 npm run build        # compile to dist/
