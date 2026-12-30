@@ -24,24 +24,26 @@ flowchart LR
 
   redis --> worker[Worker]
   subgraph worker_proc[Worker process]
-    worker --> breaker{circuit breaker\nopen?}
+    worker --> ssrf{SSRF re-check}
+    ssrf -->|blocked| failed[mark failed]
+    ssrf -->|ok| breaker{circuit breaker\nopen?}
     breaker -->|open| fastfail[fast-fail attempt]
     breaker -->|closed/half| limit{rate / concurrency\nok?}
     limit -->|throttled| delay[reschedule - no attempt used]
-    limit -->|ok| ssrf[SSRF re-check]
-    ssrf --> sign[HMAC-SHA256 sign\ntimestamp + body]
-    sign --> post[POST with 8s timeout]
-    post --> classify{2xx / 4xx / 5xx-timeout}
+    limit -->|ok| sign[HMAC-SHA256 sign\ntimestamp + body]
+    sign --> post[POST with 8s timeout\nredirects not followed]
+    post --> classify{response}
     classify -->|2xx| ok[mark succeeded]
-    classify -->|permanent 4xx| failed[mark failed]
-    classify -->|retryable| retry[backoff + jitter\nor mark dead]
+    classify -->|3xx or permanent 4xx| failed
+    classify -->|5xx, 408, 429, timeout,\nnetwork error| retry[backoff + jitter\nor mark dead]
+    fastfail --> retry
   end
 
   post -->|signed request + X-Webhook-Id| receiver([Customer endpoint])
   worker --- pg
   worker --- redis
 
-  sched[Scheduler\nreconciling sweeper] -->|re-enqueue due pending| redis
+  sched[Scheduler\nreconciling sweeper] -->|enqueue due pending with\nno job or a failed job| redis
   sched --- pg
 
   api -. /metrics .-> prom([Prometheus])
@@ -49,35 +51,53 @@ flowchart LR
   api -. /deliveries/:id .-> ui
 ```
 
+The three processes can also run as one (`npm run start:all`,
+[src/all.ts](../src/all.ts)), with the same code and flow. In demo mode the customer
+endpoint is a receiver inside the API itself, so on shutdown the worker finishes its
+in-flight deliveries before the API stops listening.
+
 ## Trade-offs digest
 
 A condensed version of [decisions.md](./decisions.md) — the choices worth
 explaining:
 
 - **At-least-once, not exactly-once.** Across a network you cannot guarantee
-  exactly-once. We guarantee at-least-once and prevent duplicates with a
-  `UNIQUE(event_id, endpoint_id)` delivery row, a `jobId`-deduped queue, and a
-  stable `X-Webhook-Id` header so receivers can dedupe. Trade-off: receivers must
-  be idempotent.
+  exactly-once, so a webhook can be sent twice, e.g. when a worker crashes between
+  the POST and recording it. A `UNIQUE(event_id, endpoint_id)` row and a
+  `jobId`-deduped queue avoid creating the same delivery twice, and a stable
+  `X-Webhook-Id` header lets receivers dedupe the rest. Trade-off: receivers must be
+  idempotent.
 - **Postgres is the source of truth; Redis is disposable.** The queue can be
   rebuilt from Postgres by the sweeper. Trade-off: a little duplicated state and
   a sweep interval of recovery latency, in exchange for surviving Redis loss
   (proven in the experiments).
 - **BullMQ-native retries with full jitter.** Reuses battle-tested scheduling;
   jitter avoids a thundering herd when a downed receiver recovers. Trade-off: the
-  processor must throw only on retryable errors and return on permanent 4xx — one
-  disciplined rule.
+  processor must throw only on retryable errors and return on permanent ones (4xx,
+  redirects, blocked URLs) — one disciplined rule.
 - **Circuit breaker that still consumes an attempt when open.** Protects a down
   receiver and saves the worker the timeout wait, while still letting a
-  permanently-dead endpoint march to the DLQ. Trade-off: replay of a dead
-  delivery must wait out the breaker cooldown (surfaced in experiment 2b).
+  permanently-dead endpoint march to the DLQ. Trade-off: deliveries can use up
+  attempts without a real request while the breaker is open.
+- **Replay clears the endpoint's breaker.** Someone replaying believes the receiver
+  is fixed, so the replay is sent right away. (Experiment 2b was recorded before this
+  change and shows the old cooldown wait.) Trade-off: if the receiver is still down,
+  it takes 5 more failures to open the breaker again.
 - **Reconciling sweeper over a transactional outbox.** Simpler, and it doubles as
-  Redis-recovery. Trade-off: a lost enqueue self-heals within one sweep interval
-  rather than instantly.
+  Redis-recovery. It also replaces jobs that BullMQ marked failed while the delivery
+  is still pending, with a fresh attempt budget. Trade-off: a lost enqueue self-heals
+  within about one sweep interval rather than instantly. It works from delivery rows, so
+  it can't help if publish crashes after storing the event but before creating them.
+- **One process as an option.** `start:all` fits small hosts. Trade-off: no separate
+  scaling, and a crash takes down all three parts.
 - **SHA-256 for API keys, HMAC for requests, SSRF checks at creation and
   delivery.** Fast exact-match for high-entropy keys; replay-protected signatures;
-  DNS-rebinding defended by re-checking at POST time. Trade-off: a dev bypass
+  re-checking at POST time narrows DNS rebinding, and redirects are never followed
+  because their target hasn't been checked. Trade-offs: a small rebinding window
+  remains (the check and the POST resolve separately), and a dev bypass
   (`SSRF_ALLOW_PRIVATE`) is needed so the in-cluster test receiver is reachable.
+- **Demo mode only delivers to itself.** Anonymous visitors can't aim the worker at
+  anyone else. Trade-off: endpoints with other URLs stop working while it is on.
 - **Metrics derived from Postgres at scrape time.** Correct across the API and
   worker processes without cross-process counter plumbing. Trade-off: a few COUNT
   queries per scrape.

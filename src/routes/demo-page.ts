@@ -133,6 +133,24 @@ export const DEMO_PAGE = String.raw`<!doctype html>
   dl { margin: 0; display: grid; gap: .5rem; }
   dt { font-weight: 700; } dd { margin: 0; max-width: 60rem; }
 
+  /* Narrow screens only: messages and results are often off screen there. */
+  #bar { display: none; }
+  @media not all and (min-width: 54rem) {
+    #bar {
+      display: flex; gap: .75rem; align-items: center; justify-content: space-between;
+      position: fixed; left: 0; right: 0; bottom: 0; z-index: 1; padding: .6rem 1rem;
+      background: var(--panel); border-top: 2px solid var(--accent); font-size: .875rem; line-height: 1.35;
+    }
+    #bar.error { border-top-color: var(--bad); }
+    #bar button { flex: none; max-width: 45%; }
+    #bar-text { min-width: 0; overflow-wrap: anywhere; }
+    #bar-text > * { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; }
+    #bar-message { font-weight: 600; }
+    /* --bar is the bar's real height, kept up to date by the script. */
+    body { padding-bottom: var(--bar, 0px); }
+    html { scroll-padding: .75rem 0 calc(var(--bar, 0px) + .75rem); }
+  }
+
   @media (min-width: 54rem) {
     .cols.live { grid-template-columns: 23rem 1fr; }
     .cols:not(.live) .steps { grid-template-columns: 1fr 1fr; }
@@ -226,6 +244,12 @@ export const DEMO_PAGE = String.raw`<!doctype html>
     </dl>
   </section>
 </main>
+
+<!-- The text repeats the live region and the checklist, so hide it from screen readers. -->
+<div id="bar" hidden>
+  <div id="bar-text" aria-hidden="true"><div id="bar-message"></div><div id="bar-hint"></div></div>
+  <button id="bar-go" type="button"></button>
+</div>
 
 <script>
 (function () {
@@ -333,6 +357,8 @@ export const DEMO_PAGE = String.raw`<!doctype html>
     var box = $('message');
     box.className = isError ? 'error' : '';
     box.textContent = (isError ? 'Problem: ' : '') + text;
+    $('bar').className = box.className;
+    $('bar-message').textContent = box.textContent;
   }
 
   function handle(err, s) {
@@ -366,7 +392,8 @@ export const DEMO_PAGE = String.raw`<!doctype html>
       setBusy(false);
       if (document.activeElement === document.body) {
         var target = button.isConnected ? button : fallback && fallback();
-        if (target) target.focus();
+        // Not scrolling: the page may have just moved to the delivery.
+        if (target) target.focus({ preventScroll: !wide.matches });
       }
     }
   }
@@ -433,7 +460,23 @@ export const DEMO_PAGE = String.raw`<!doctype html>
     else if (session && (offline || anyPending())) refresh();
   });
 
+  // ---- Scrolling ---------------------------------------------------------
+
+  var wide = matchMedia('(min-width: 54rem)');
+  var lessMotion = matchMedia('(prefers-reduced-motion: reduce)');
+
+  function scrollTo(node, block) {
+    node.scrollIntoView({ behavior: lessMotion.matches ? 'auto' : 'smooth', block: block });
+  }
+  /** On narrow screens the deliveries are below the buttons that change them. */
+  function showDelivery(d) {
+    if (d && cards.has(d.id) && !wide.matches) scrollTo(cards.get(d.id).node, 'start');
+  }
+
   // ---- Deliveries --------------------------------------------------------
+
+  var REPLAYING = 'Replaying with a fresh set of attempts.';
+  var replayingId = null; // the delivery that message is about
 
   var isSkip = function (a) { return a.error === 'circuit breaker open'; };
   var isOk = function (a) { return a.status_code >= 200 && a.status_code < 300; };
@@ -522,8 +565,10 @@ export const DEMO_PAGE = String.raw`<!doctype html>
       replay.addEventListener('click', function () {
         act(replay, async function (s) {
           await api('POST', '/deliveries/' + d.id + '/replay', s);
-          say('Replaying with a fresh set of attempts.');
+          replayingId = d.id;
+          say(REPLAYING);
           await refresh();
+          if (s === session) showDelivery(d);
         }, function () {
           var current = cards.get(d.id);
           return current && (current.node.querySelector('button') || current.node.querySelector('h3'));
@@ -553,8 +598,12 @@ export const DEMO_PAGE = String.raw`<!doctype html>
           card.node.style.animation = 'none';
           var hadFocus = old.node.contains(document.activeElement);
           old.node.replaceWith(card.node);
-          if (hadFocus) (card.node.querySelector('button:enabled') || card.node.querySelector('h3')).focus();
-          if (old.status !== d.status) {
+          if (hadFocus) (card.node.querySelector('button:enabled') || card.node.querySelector('h3')).focus({ preventScroll: !wide.matches });
+          if (d.id === replayingId && d.status === 'succeeded' && $('message').textContent === REPLAYING) {
+            // Announced through the message, so not through #announce as well.
+            replayingId = null;
+            say('Replay succeeded. The receiver accepted the event.');
+          } else if (old.status !== d.status) {
             $('announce').textContent = 'Delivery ' + STATUS[d.status].label + (d.status === 'dead' ? ', moved to the dead-letter queue' : '');
           }
         }
@@ -601,7 +650,8 @@ export const DEMO_PAGE = String.raw`<!doctype html>
       done: function (f) { return f.retried; },
       next: function (f) {
         if (!f.broken) return ['The receiver works right now. Choose 500 Error first.', 'mode-500'];
-        return f.pending ? ['It failed once. The next attempt is coming.'] : ['Press Publish event.', 'publish'];
+        if (!f.pending) return ['Press Publish event.', 'publish'];
+        return [f.sawFailure ? 'It failed once. The next attempt is coming.' : 'Wait for the first attempt.'];
       } },
     { id: 'dead', title: 'See it reach the dead-letter queue',
       done: function (f) { return f.dead; },
@@ -655,7 +705,23 @@ export const DEMO_PAGE = String.raw`<!doctype html>
     document.querySelectorAll('button.next').forEach(function (b) { b.classList.remove('next'); });
     var target = hint[1] === 'replay' ? document.querySelector('[data-replay="dead"]') : hint[1] && $(hint[1]);
     if (target) target.classList.add('next');
+
+    $('bar').hidden = !session;
+    $('bar-hint').textContent = current ? 'Next: ' + hint[0] : 'All six steps are done.';
+    $('bar-go').textContent = target ? 'Go to ' + target.textContent : 'Newest delivery';
   }
+
+  /** Go to the highlighted control or, with nothing to press, the newest delivery. */
+  $('bar-go').addEventListener('click', function () {
+    var target = document.querySelector('button.next');
+    var heading = document.querySelector('#deliveries h3');
+    if (target) scrollTo(target, 'center');
+    else if (heading) scrollTo(heading.parentNode, 'start');
+    if (target || heading) (target || heading).focus({ preventScroll: true });
+  });
+  new ResizeObserver(function () {
+    document.documentElement.style.setProperty('--bar', $('bar').offsetHeight + 'px');
+  }).observe($('bar'));
 
   // ---- Page --------------------------------------------------------------
 
@@ -744,6 +810,9 @@ export const DEMO_PAGE = String.raw`<!doctype html>
           if (s === session) say(text);
         } finally {
           await refresh(); // the first event exists even if the second request failed
+          if (s === session) {
+            showDelivery(Array.from(details.values()).find(function (d) { return d.event_id === first.event_id; }));
+          }
         }
       });
     };

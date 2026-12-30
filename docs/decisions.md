@@ -473,3 +473,15 @@ A running log of choices: what we picked, why, and the trade-off.
 - **Trade-off:** Runs before and after a replay are told apart by attempt numbers
   starting over at 1. A delivery the sweeper recovered starts over too, so the page
   would label that run "After replay".
+
+### Demo page: bottom bar on narrow screens
+- **What:** Below 54rem a fixed bar repeats the latest message and the checklist hint,
+  with a button that goes to the next control or, if there is none, the newest
+  delivery. Publishing and replaying scroll to the affected delivery.
+- **Why:** In one column, the message is above the screen and the result below it, so a
+  press seemed to do nothing.
+- **Accessibility:** The bar's text is hidden from screen readers, because the live
+  region and the checklist already say it; its button is not. The page reserves the
+  bar's measured height so it never covers content or a focused control.
+- **Trade-off:** The bar takes permanent space on small screens, and the page moves by
+  itself after a press. Desktop has neither.

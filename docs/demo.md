@@ -6,8 +6,11 @@ changes. Commands are given for **Git Bash** (recommended) and **PowerShell**.
 
 The demo tells one story: *the receiver is deliberately unreliable; the system
 retries with backoff, recovers most deliveries automatically, parks the hopeless
-ones in a dead-letter queue, and lets you replay them — nothing is lost or
-duplicated.*
+ones in a dead-letter queue, and lets you replay them.*
+
+Sections 1–7 use the Compose stack and the dashboard. For the public demo page, which
+needs no API key or commands from the visitor, see
+[section 8](#8-run-the-public-demo-page-locally).
 
 ---
 
@@ -130,8 +133,9 @@ so if you wait too long everything will already be green and you'll miss the
 **Narration:** "The receiver is deliberately unreliable. The system signs every
 request, retries failures with exponential backoff and jitter, recovers most
 deliveries automatically, and parks the hopeless ones in a dead-letter queue
-where I can replay them. A `UNIQUE(event_id, endpoint_id)` constraint plus an
-`X-Webhook-Id` header mean it's at-least-once with no duplicates."
+where I can replay them. It's at-least-once: a `UNIQUE(event_id, endpoint_id)`
+constraint means one delivery per event and endpoint, and if the same webhook is ever
+sent twice, the receiver can drop it by its `X-Webhook-Id`."
 
 ---
 
@@ -166,10 +170,8 @@ curl -s -o /dev/null -XPOST http://localhost:3000/events \
 
 # 2. Wait ~35s; in the dashboard that delivery reaches "dead" (attempts=6).
 
-# 3. Fix the receiver to always succeed, and wait ~30s for the per-endpoint
-#    circuit breaker to cool down (it opened during the failures):
+# 3. Fix the receiver to always succeed, and give it a few seconds to restart:
 CHAOS_FORCE_STATUS=200 docker compose up -d chaos-receiver
-#    ...wait ~30s...
 
 # 4. In the dashboard, click Replay on the dead row -> Load -> it turns green.
 
@@ -186,13 +188,13 @@ Invoke-RestMethod -Method Post -Uri http://localhost:3000/events `
   -Body '{"type":"demo.event","payload":{"willDie":true}}'
 # wait ~35s for it to reach "dead", then:
 $env:CHAOS_FORCE_STATUS='200'; docker compose up -d chaos-receiver
-# wait ~30s (breaker cooldown), click Replay in the dashboard, then:
+# give it a few seconds to restart, click Replay in the dashboard, then:
 Remove-Item Env:CHAOS_FORCE_STATUS; docker compose up -d --force-recreate chaos-receiver
 ```
 
-Why the ~30s wait before replay: sustained failures trip the endpoint's circuit
-breaker open; replaying while open just fast-fails until the cooldown elapses.
-This is real, intended behaviour — worth calling out in the demo.
+No need to wait for the circuit breaker: the failures opened it, but a replay clears
+it, so the delivery is sent right away. The attempt history may show `circuit breaker
+open` for attempts the breaker skipped — worth calling out in the demo.
 
 ---
 
@@ -225,7 +227,69 @@ docker compose up -d --force-recreate chaos-receiver
   stop it or change the host port mapping in `docker-compose.yml`.
 - **A delivery stays stuck after failures to one endpoint:** sustained failures
   can open that endpoint's circuit breaker; it recovers after the cooldown
-  (~30s) via a half-open trial.
+  (~30s) via a half-open trial. Replaying a dead or failed delivery to that endpoint
+  clears the breaker immediately.
+- **A container exits with `Cannot find module` after a dependency change:** its
+  `node_modules` volume is stale. Run `docker compose up -d --build -V` (this keeps the
+  database, which is in a named volume).
+
+---
+
+## 8. Run the public demo page locally
+
+This runs the API, worker and scheduler as one process on your machine, in demo mode,
+using Postgres and Redis from Compose. It needs Node.js 22+.
+
+**Stop the Compose `api`, `worker` and `scheduler` first.** The API holds port 3000,
+and the worker shares the same queue: it would take the demo's jobs but, inside its
+container, `localhost:3000` is not your machine, so they would fail.
+
+**Pending deliveries to other URLs will fail.** Demo mode only delivers to its own
+receiver, so anything still pending from the sections above is marked `failed`. You can
+replay it once you are back on the normal stack.
+
+### Git Bash
+
+```bash
+docker compose stop api worker scheduler
+docker compose up -d postgres redis
+docker compose run --rm migrate
+npm install && npm run build
+
+# Use the password from .env (percent-encode special characters):
+DATABASE_URL='postgres://webhook_user:<password>@localhost:5433/webhook_db' \
+REDIS_URL=redis://localhost:6379 \
+DEMO_MODE=true PUBLIC_BASE_URL=http://localhost:3000 SSRF_ALLOW_PRIVATE=true \
+npm run start:all
+```
+
+### PowerShell
+
+```powershell
+docker compose stop api worker scheduler
+docker compose up -d postgres redis
+docker compose run --rm migrate
+npm install; npm run build
+
+# Use the password from .env (percent-encode special characters):
+$env:DATABASE_URL='postgres://webhook_user:<password>@localhost:5433/webhook_db'
+$env:REDIS_URL='redis://localhost:6379'
+$env:DEMO_MODE='true'; $env:PUBLIC_BASE_URL='http://localhost:3000'; $env:SSRF_ALLOW_PRIVATE='true'
+npm run start:all
+```
+
+Open **http://localhost:3000/demo** and follow the highlighted buttons.
+`SSRF_ALLOW_PRIVATE` is needed only because the receiver is on localhost; leave it off
+when deployed.
+
+Press `Ctrl+C` to stop, then go back to the normal stack with:
+
+```bash
+docker compose up -d
+```
+
+In PowerShell the variables stay set for that window. Close it, or clear them first:
+Compose also reads `SSRF_ALLOW_PRIVATE`.
 
 ---
 
