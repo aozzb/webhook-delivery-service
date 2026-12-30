@@ -20,7 +20,7 @@ duplicated.*
   created; changing it later won't match an existing volume (see Troubleshooting).
 - A terminal open in the project folder:
   ```bash
-  cd /c/Users/BIT/Desktop/proj1
+  cd /c/Users/BIT/Desktop/webhook-delivery-service
   ```
 
 ---
@@ -232,7 +232,7 @@ docker compose up -d --force-recreate chaos-receiver
 ## Quick reference (the minimal happy path)
 
 ```bash
-cd /c/Users/BIT/Desktop/proj1
+cd /c/Users/BIT/Desktop/webhook-delivery-service
 docker compose up -d --build
 docker compose run --rm migrate
 KEY=$(curl -s -XPOST http://localhost:3000/applications -H "content-type: application/json" -d '{"name":"demo"}' | sed -n 's/.*"api_key":"\([^"]*\)".*/\1/p'); echo "$KEY"
