@@ -1,13 +1,12 @@
-import { createApp } from './app';
-import { env } from './config/env';
+import { startApi } from './api';
 import { logger } from './lib/logger';
 import { closeDb } from './lib/db';
 import { closeRedis } from './lib/redis';
 
-const app = createApp();
-
-const server = app.listen(env.PORT, () => {
-  logger.info({ port: env.PORT, env: env.NODE_ENV }, 'API listening');
+const starting = startApi();
+starting.catch((err) => {
+  logger.error({ err }, 'API failed to start');
+  process.exit(1);
 });
 
 /**
@@ -24,16 +23,16 @@ async function shutdown(signal: string) {
   }, 10_000);
   forced.unref();
 
-  server.close(async () => {
-    try {
-      await Promise.allSettled([closeDb(), closeRedis()]);
-      logger.info('Shutdown complete');
-      process.exit(0);
-    } catch (err) {
-      logger.error({ err }, 'Error during shutdown');
-      process.exit(1);
-    }
-  });
+  try {
+    const api = await starting;
+    await api.stop();
+    await Promise.allSettled([closeDb(), closeRedis()]);
+    logger.info('Shutdown complete');
+    process.exit(0);
+  } catch (err) {
+    logger.error({ err }, 'Error during shutdown');
+    process.exit(1);
+  }
 }
 
 process.on('SIGTERM', () => void shutdown('SIGTERM'));

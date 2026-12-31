@@ -1,5 +1,8 @@
 import { Router } from 'express';
+import type { Pool, PoolClient } from 'pg';
+import { env } from '../config/env';
 import { pool } from '../lib/db';
+import { DEMO_CAPS, insertWithinDemoCap } from '../lib/demo';
 import { asyncHandler } from '../lib/async-handler';
 import { validateBody } from '../middleware/validate';
 import { apiKeyAuth } from '../middleware/auth';
@@ -51,14 +54,22 @@ eventsRouter.post(
     // 2. Insert the event. Handle the race where two requests with the same key
     // arrive together: the UNIQUE constraint makes the loser a 23505, which we
     // translate back into the idempotent-replay response.
-    let eventId: string;
-    try {
-      const ins = await pool.query(
+    const insertEvent = (db: Pool | PoolClient) =>
+      db.query(
         `INSERT INTO events (application_id, type, payload, idempotency_key)
          VALUES ($1, $2, $3, $4)
          RETURNING id`,
         [appId, type, payload, idempotency_key ?? null]
       );
+    let eventId: string;
+    try {
+      const ins = env.DEMO_MODE
+        ? await insertWithinDemoCap(appId, 'events', insertEvent)
+        : await insertEvent(pool);
+      if (!ins) {
+        res.status(429).json({ error: `demo limit of ${DEMO_CAPS.events} events reached` });
+        return;
+      }
       eventId = ins.rows[0].id;
     } catch (err) {
       if (idempotency_key && isUniqueViolation(err)) {

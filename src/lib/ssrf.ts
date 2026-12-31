@@ -1,6 +1,7 @@
 import { lookup } from 'dns/promises';
 import { isIP } from 'net';
 import { env } from '../config/env';
+import { isDemoReceiverUrl } from './demo';
 
 /**
  * SSRF protection for customer-supplied endpoint URLs.
@@ -69,6 +70,10 @@ export async function assertUrlAllowed(rawUrl: string): Promise<void> {
   }
   if (url.username || url.password) {
     throw new SsrfBlockedError('credentials in URL are not allowed');
+  }
+  // Demo visitors are anonymous, so never let them aim the worker anywhere else.
+  if (env.DEMO_MODE && !isDemoReceiverUrl(url)) {
+    throw new SsrfBlockedError('demo mode only allows demo receiver URLs');
   }
 
   if (env.SSRF_ALLOW_PRIVATE) return;

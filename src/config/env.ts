@@ -13,6 +13,8 @@ const envSchema = z.object({
     .default('info'),
   DATABASE_URL: z.string().url(),
   REDIS_URL: z.string().url(),
+  // Max Postgres connections per process.
+  PG_POOL_MAX: z.coerce.number().int().positive().default(10),
 
   // --- CP3 delivery/worker config (defaults so the API process is unaffected) ---
   // Hard timeout for each outbound POST (engineering rule: 5-10s).
@@ -24,6 +26,8 @@ const envSchema = z.object({
   BACKOFF_CAP_MS: z.coerce.number().int().positive().default(300000),
   // How many deliveries a single worker processes concurrently.
   WORKER_CONCURRENCY: z.coerce.number().int().positive().default(10),
+  // How long an idle worker blocks on Redis per poll. Higher = fewer idle commands.
+  WORKER_DRAIN_DELAY_SEC: z.coerce.number().int().positive().default(5),
   // Replay-protection window for signature verification (receiver side).
   SIGNATURE_TOLERANCE_SEC: z.coerce.number().int().positive().default(300),
 
@@ -45,6 +49,28 @@ const envSchema = z.object({
   // Reconciling sweeper (scheduler process).
   SWEEP_INTERVAL_MS: z.coerce.number().int().positive().default(10000),
   SWEEP_BATCH: z.coerce.number().int().positive().default(100),
+
+  // --- Demo mode: public throwaway sessions with a built-in receiver ---
+  DEMO_MODE: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+  // Where this server is reachable from outside, e.g. https://demo.example.com
+  PUBLIC_BASE_URL: z
+    .string()
+    .url()
+    .regex(/^https?:\/\//i, 'must be http(s)')
+    .optional(),
+  // Header holding the client's address, for the per-IP limits, e.g. x-real-ip.
+  // Set it ONLY behind a proxy that overwrites this header; otherwise clients can
+  // send their own value and get around the limits.
+  CLIENT_IP_HEADER: z
+    .string()
+    .regex(/^[a-z0-9_-]+$/, 'must be a lowercase header name')
+    .optional(),
+}).refine((e) => !e.DEMO_MODE || e.PUBLIC_BASE_URL, {
+  path: ['PUBLIC_BASE_URL'],
+  message: 'required when DEMO_MODE is true',
 });
 
 const parsed = envSchema.safeParse(process.env);

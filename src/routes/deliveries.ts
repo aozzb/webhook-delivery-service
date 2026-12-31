@@ -4,6 +4,7 @@ import { asyncHandler } from '../lib/async-handler';
 import { apiKeyAuth } from '../middleware/auth';
 import { deliveryQueue, enqueueDelivery } from '../lib/queue';
 import { logger } from '../lib/logger';
+import { resetBreaker } from '../worker/circuit-breaker';
 
 export const deliveriesRouter = Router();
 
@@ -83,8 +84,8 @@ deliveriesRouter.get(
 /**
  * POST /deliveries/:id/replay  (auth required)
  * Re-queues a dead or failed delivery: reset to pending with a fresh attempt
- * budget, remove any stale queue job, and enqueue again. Succeeded/pending
- * deliveries are not replayable.
+ * budget, clear the endpoint's circuit breaker, remove any stale queue job, and
+ * enqueue again. Succeeded/pending deliveries are not replayable.
  */
 deliveriesRouter.post(
   '/deliveries/:id/replay',
@@ -94,8 +95,8 @@ deliveriesRouter.post(
     const deliveryId = req.params.id;
 
     // Ownership + eligibility check (delivery belongs to this app via its event).
-    const { rows } = await pool.query<{ status: string }>(
-      `SELECT d.status
+    const { rows } = await pool.query<{ status: string; endpoint_id: string }>(
+      `SELECT d.status, d.endpoint_id
        FROM deliveries d
        JOIN events e ON e.id = d.event_id
        WHERE d.id = $1 AND e.application_id = $2`,
@@ -110,6 +111,11 @@ deliveriesRouter.post(
       res.status(409).json({ error: `only dead/failed deliveries can be replayed (status=${status})` });
       return;
     }
+
+    // A replay means the operator believes the receiver is fixed, so don't let an
+    // open breaker fast-fail it. Done before the row turns pending, because from
+    // then on the sweeper may enqueue it too.
+    await resetBreaker(rows[0].endpoint_id);
 
     // Reset the row to a fresh pending state. attempts history stays in
     // delivery_attempts; attempts_count resets so the replay gets a full budget.

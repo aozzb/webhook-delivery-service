@@ -21,3 +21,7 @@ export const publishEventSchema = z.object({
   payload: z.record(z.unknown()), // any JSON object
   idempotency_key: z.string().min(1).max(255).optional(),
 });
+
+export const demoModeSchema = z.object({
+  mode: z.enum(['200', '500', '429', 'timeout']),
+});

@@ -13,6 +13,7 @@
     "start": "node dist/index.js",
     "start:worker": "node dist/worker/index.js",
     "start:scheduler": "node dist/scheduler/index.js",
+    "start:all": "node dist/all.js",
     "migrate": "node-pg-migrate -j js -m migrations",
     "migrate:create": "node-pg-migrate create -j js -m migrations",
     "lint": "eslint .",
@@ -27,6 +28,7 @@
   "dependencies": {
     "bullmq": "^5.34.10",
     "express": "^4.21.2",
+    "express-rate-limit": "^8.7.6",
     "ioredis": "^5.4.2",
     "node-pg-migrate": "^7.9.1",
     "pg": "^8.13.1",
